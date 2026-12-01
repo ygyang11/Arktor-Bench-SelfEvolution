@@ -1,0 +1,10 @@
+schema_version = "1.4"
+artifacts = ["/output"]
+
+[agent]
+timeout_sec = 120.0
+network_mode = "no-network"
+
+[environment]
+docker_image = "python:3.12-slim"
+workdir = "/workspace"
