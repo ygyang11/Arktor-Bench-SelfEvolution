@@ -90,6 +90,41 @@ def import_(export: Path, out: Path | None = None) -> None:
 
 
 @app.command()
+def diagnose(runs: list[Path], harness: str = "", tasks: str = "",
+             include_passed: bool = False) -> None:
+    """Diagnose tasks of one or more runs into the first run's diagnosis/: by default each task
+    with an execution short of full reward."""
+    from arktor_bench.diagnose.diagnose import diagnose as diagnose_runs
+    from arktor_bench.records.scoreboard import summary, write_scoreboard
+    try:
+        out = asyncio.run(diagnose_runs(
+            runs, harnesses=[h for h in harness.split(",") if h],
+            tasks=[t for t in tasks.split(",") if t], include_passed=include_passed,
+            config=get_config()))
+    except (ValueError, RunAborted) as e:
+        typer.echo(f"diagnose: {e}", err=True)
+        raise typer.Exit(1) from e
+    except KeyboardInterrupt:
+        typer.echo("diagnose: interrupted; run the same command again to resume", err=True)
+        raise typer.Exit(130) from None
+    typer.echo(summary(write_scoreboard(out)))
+
+
+@app.command()
+def report(run: Path) -> None:
+    """Induce skills from a run's diagnoses into its report/."""
+    from arktor_bench.llm import FatalLLMError
+    from arktor_bench.report.report import REPORT
+    from arktor_bench.report.report import report as write_report
+    try:
+        files = asyncio.run(write_report(run, config=get_config().require_analysis()))
+    except (ValueError, FatalLLMError, RuntimeError) as e:
+        typer.echo(f"report: {e}", err=True)
+        raise typer.Exit(1) from e
+    typer.echo(f"report: {len(files)} skills -> {run / REPORT}")
+
+
+@app.command()
 def download(dataset: str) -> None:
     """Fetch a dataset into the cache (run also fetches on first use)."""
     ds = _load(dataset)

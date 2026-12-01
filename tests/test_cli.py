@@ -185,3 +185,39 @@ def test_run_rejects_unknown_task(smoke: Path) -> None:
                            env={"COLUMNS": "200"})
     assert result.exit_code != 0
     assert "cannot select T999_nope" in result.output
+
+
+def test_diagnose_rejects_non_run_dir(smoke: Path, tmp_path: Path) -> None:
+    result = runner.invoke(app, ["diagnose", str(tmp_path)])
+    assert result.exit_code == 1
+    assert "is not a run directory: it has no readable run.json" in result.output
+
+
+def test_diagnose_hands_on_its_options_and_reports_the_diagnosis_run(
+        smoke: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from arktor_bench.diagnose import diagnose as diagnose_mod
+    asked: dict[str, Any] = {}
+
+    async def fake(run_dirs: list[Path], **options: Any) -> Path:
+        asked.update(runs=run_dirs, **{k: v for k, v in options.items() if k != "config"})
+        out = tmp_path / "eval" / "diagnosis"
+        out.mkdir(parents=True)
+        (out / "run.json").write_text(json.dumps({"dataset": "smoke", "version": None,
+                                                  "tasks": {}, "trials": 1, "harnesses": {}}))
+        return out
+
+    monkeypatch.setattr(diagnose_mod, "diagnose", fake)
+    result = runner.invoke(app, ["diagnose", str(tmp_path / "eval"), str(tmp_path / "rl"),
+                                 "--harness", "arktor,codex", "--tasks", "A", "--include-passed"])
+    assert result.exit_code == 0, result.output
+    assert asked == {"runs": [tmp_path / "eval", tmp_path / "rl"], "harnesses": ["arktor", "codex"],
+                     "tasks": ["A"], "include_passed": True}
+    assert (tmp_path / "eval" / "diagnosis" / "scoreboard.json").is_file()
+
+
+def test_report_needs_a_diagnosis_run(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    cfg = BenchConfig(analysis={"model": "judge", "base_url": "https://relay.example.com/v1"})
+    monkeypatch.setattr(cli, "get_config", lambda: cfg)
+    result = runner.invoke(app, ["report", str(tmp_path)])
+    assert result.exit_code == 1
+    assert "has no diagnosis run; run diagnose first" in result.output

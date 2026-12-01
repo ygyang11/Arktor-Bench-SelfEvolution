@@ -32,6 +32,10 @@ def test_the_rollouts_become_a_trajectory() -> None:
     assert trajectory is not None
     assert (trajectory.agent.name, trajectory.agent.version, trajectory.agent.model_name,
             trajectory.session_id) == ("codex", "0.171.0", "gpt-6.2-sol", "r1")
+    assert trajectory.agent.tool_definitions == [                  # as the thread was given them
+        {"type": "namespace", "name": "functions", "description": "Built-in tools.",
+         "tools": [{"type": "function", "name": "exec_command", "description": "Run a command.",
+                    "parameters": {"type": "object", "properties": {"cmd": {"type": "string"}}}}]}]
     assert [(step.source, step.message) for step in trajectory.steps] == [
         ("system", "You may run commands."),                       # a developer message
         ("user", "Fix the bug in app.py"),
@@ -62,8 +66,8 @@ def test_the_rollouts_become_a_trajectory() -> None:
     assert interrupted.metrics == usage(prompt=2100, completion=0, cached=0, reasoning=0)
     assert trajectory.subagent_trajectories is not None
     tester, lost = trajectory.subagent_trajectories    # the second has no recorded result
-    assert (tester.trajectory_id, tester.agent.model_name, len(tester.steps)) == (
-        "k1", "gpt-6.2-sol-mini", 2)
+    assert (tester.trajectory_id, tester.agent.model_name, tester.agent.tool_definitions,
+            len(tester.steps)) == ("k1", "gpt-6.2-sol-mini", None, 2)
     assert lost.trajectory_id == "k2"
     final = trajectory.final_metrics
     assert final is not None

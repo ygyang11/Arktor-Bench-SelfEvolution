@@ -1,4 +1,5 @@
 {"timestamp": "2026-01-01T00:00:00.000Z", "type": "session_meta", "payload": {"id": "r1", "cli_version": "0.171.0", "source": "exec"}}
+{"timestamp": "2026-01-01T00:00:00.000Z", "type": "response_item", "payload": {"type": "additional_tools", "role": "developer", "tools": [{"type": "namespace", "name": "functions", "description": "Built-in tools.", "tools": [{"type": "function", "name": "exec_command", "description": "Run a command.", "parameters": {"type": "object", "properties": {"cmd": {"type": "string"}}}}]}]}}
 {"timestamp": "2026-01-01T00:00:00.000Z", "type": "turn_context", "payload": {"model": "gpt-6.2-sol"}}
 {"timestamp": "2026-01-01T00:00:01.000Z", "type": "response_item", "payload": {"type": "message", "role": "developer", "content": [{"type": "input_text", "text": "You may run commands."}]}}
 {"timestamp": "2026-01-01T00:00:02.000Z", "type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Fix the bug in app.py"}]}}

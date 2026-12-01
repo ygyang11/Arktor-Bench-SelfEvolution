@@ -115,11 +115,11 @@ class RunConfig(BaseModel):
 
 
 class AnalysisConfig(ModelEndpoint):
-    """The model for diagnose and report: Bench's own arktor runs on it."""
+    """The model diagnose runs Bench's own arktor on, and report calls."""
 
     provider: Literal["openai", "anthropic"] = "openai"   # the API base_url speaks
     arktor: HostPath | None = None                # your arktor.yaml, for arktor's other settings
-    concurrency: int = Field(default=4, ge=1)     # tasks diagnosed at once
+    concurrency: int = Field(default=4, ge=1)     # tasks diagnosed, or report calls, at once
 
 
 class BenchConfig(BaseModel):
