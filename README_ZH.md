@@ -7,8 +7,8 @@
   <a href="README.md"><img src="https://img.shields.io/badge/%F0%9F%93%84_English-click-lightgrey" alt="English"></a>
 </p>
 
-Arktor-Bench-SelfEvolution 是一个用于评估和改进 **Agent Harness** 的框架。
-任务评分与执行轨迹诊断相互独立，为不同 Harness 提供可比较的结果，并为后续改进提供依据。
+Arktor-Bench-SelfEvolution 是一个用于评估和改进 **Agent**（经由 Harness 运行的模型）的框架。
+任务评分与执行轨迹诊断相互独立，提供可比较的结果，并为 **Harness** 和 **模型** 的后续改进提供依据。
 
 <p align="center"><code>run → diagnose → report</code></p>
 
@@ -16,27 +16,27 @@ Arktor-Bench-SelfEvolution 是一个用于评估和改进 **Agent Harness** 的�
 
 ### 评估能力
 
-- **任务评分。** 结合 Auto Checks 与 LLM judge，依据 rubric 评价任务产出，
-  按各评分项的权重汇总结果。
+- **基准评测。** 运行 SWE-bench Verified、SWE-bench Pro、Terminal-Bench 及自有任务，
+  由各题自带的测试评分，可重复多次。
 
-- **执行轨迹诊断。** 结合未通过的评分项与执行轨迹分析问题，
-  区分 Harness 的不足和模型能力的局限。
+- **执行轨迹诊断。** Agent Judge 把同一道题的全部执行放在一起分析，
+  在不同 Harness、模型和导入的训练 rollout 之间对照成败，把每个发现归因到 Harness 或模型。
 
-- **对比与报告。** 比较得分和执行指标，汇总反复出现的问题，
-  为各 Harness 生成按优先级排序的改进清单。
+- **两侧的 Skill。** 把诊断发现归纳为 Skill：各 Harness 应做的修改，
+  以及模型欠缺的能力，后者可直接转为训练数据需求。
 
-- **Harness 对比。** 在同一任务包上重复运行 Arktor、Codex CLI、
-  Claude Code 及自定义 Arktor SDK 方法。
+- **Harness 对比。** 在相同任务、相同条件下评估 Arktor、Codex CLI、Claude Code、
+  mini-swe-agent 及自定义 Arktor SDK 方法。
 
 ### 框架设计
 
-- **任务。** 使用统一格式组织任务描述、评分标准与相关资源。
+- **数据集。** 按名称加载内置和自有的 Harbor 格式数据集，首次使用时下载并固定版本。
 
-- **执行后端。** 支持 Docker 和本地 Conda 环境，每次运行使用独立的新工作目录，
-  可配置运行时限与并发数。
+- **执行。** 每个 trial 在题目自己的容器中运行，Harness 从缓存的工具链挂载，
+  可限制网络，可配置运行时限与并发数。
 
-- **结构化记录。** 保存标准化执行轨迹、评分明细、任务产出、
-  token 用量与执行指标，便于进一步分析。
+- **记录。** 保存每次运行的条件、结果、统一格式的执行轨迹、diff 与测试输出，
+  支持续跑、对比和后续诊断。
 
 ## 快速开始
 
@@ -50,10 +50,12 @@ cd Arktor-Bench-SelfEvolution
 python -m pip install -e ".[dev]"
 ```
 
-先校验仓库内的测试任务，无需调用模型 API 或启动 Docker：
+Harbor hub 上的数据集通过 [Harbor CLI](https://github.com/harbor-framework/harbor) 下载。
+在本地校验数据集的任务，无需调用模型 API 或启动 Docker：
 
 ```bash
-arktor-bench validate test
+uv tool install harbor==0.26.0
+arktor-bench validate tb-2.1
 ```
 
 ### 配置
@@ -67,15 +69,20 @@ cp arktor-bench.example.yaml ~/.arktor-bench/arktor-bench.yaml
 
 如需单独配置某个项目，可在工作目录放置 `arktor-bench.yaml`，CLI 会优先读取此文件。
 
-在 `judge` 中配置 OpenAI 兼容服务。诊断和报告默认复用该配置，
-也可通过 `diagnose` 覆盖其中的字段：
+在 `analysis` 中配置诊断（经由 Bench 自带的 Arktor）和报告所用的模型。
+若题目的测试使用 LLM judge，在 `run.judge` 中配置支持 `json_schema` 的 OpenAI 兼容服务：
 
 ```yaml
-judge:
-  model: "__SET_JUDGE_MODEL__"
+run:
+  judge:
+    model: "__SET_JUDGE_MODEL__"
+    base_url: "__SET_BASE_URL__"
+    api_key: "__SET_API_KEY__"
+analysis:
+  provider: openai        # 或 anthropic
+  model: "__SET_ANALYSIS_MODEL__"
   base_url: "__SET_BASE_URL__"
   api_key: "__SET_API_KEY__"
-diagnose: {}
 ```
 
 在 `harness` 下配置待评估的 Harness，包括模型和认证信息。
@@ -83,55 +90,50 @@ diagnose: {}
 
 ### 执行环境
 
-启动 Docker 后，构建仓库提供的镜像，其中已包含支持的 Agent CLI：
-
-```bash
-docker build -f docker/Dockerfile.base -t arktor-bench:base .
-```
-
-使用 `backend: local` 时，根据 [environment.yml](environment.yml) 创建环境，
-并在其中安装所选 Harness：
-
-```bash
-conda env create -f environment.yml
-```
+启动 Docker 后，每个 trial 在题目自己的容器中运行，镜像在首次使用时构建或拉取。
+Harness 的工具链只下载一次，存放在 `~/.arktor-bench/harnesses/`，以只读方式挂载，
+题目镜像保持不变。大规模运行时可打开 `run.remove_images` 释放磁盘空间。
 
 ## CLI
 
-在仓库根目录，用已配置的 Harness 对内置 smoke test 任务运行完整流程：
+在仓库根目录，用已配置的 Harness 对内置 smoke test 任务运行完整流程
+（示例配置中注册为 `smoke`）：
 
 ```bash
-arktor-bench eval test arktor --trials 1
+arktor-bench eval smoke arktor --trials 1
 ```
 
 使用逗号分隔的名称比较多个 Harness，例如 `arktor,codex,claude_code`。
 
 | 命令 | 用途 |
 | --- | --- |
-| `validate <pack>` | 校验任务规范与 grader 声明。 |
-| `run <pack> <harnesses>` | 运行任务并对任务产出评分。 |
-| `diagnose <run_dir>` | 根据执行轨迹分析未通过的评分项。 |
-| `report <run_dir>` | 汇总诊断结果，生成各 Harness 的改进清单。 |
-| `eval <pack> <harnesses>` | 连续执行任务、评分、诊断与报告。 |
+| `validate <dataset>` | 校验每道题，列出不支持和无效的题目。 |
+| `download <dataset>` | 在运行前把数据集下载到缓存。 |
+| `run <dataset> <harnesses>` | 运行任务，并用题目的测试评分。 |
+| `import <export>` | 把训练导出的 rollout 转为运行目录。 |
+| `diagnose <run_dir>...` | 诊断一个或多个运行中未拿满分的题。 |
+| `report <run_dir>` | 从诊断归纳出各 Harness 和模型的 Skill。 |
+| `eval <dataset> <harnesses>` | 连续执行运行、诊断与报告。 |
 
+如需端到端检查数据集，可用 `arktor-bench run <dataset> oracle` 运行参考解。
 使用 `arktor-bench --help` 查看 CLI 用法。
 
-## 任务与扩展
+## 数据集与扩展
 
-### 定义任务
+### 使用自有任务
 
-可参考仓库内的[测试任务](packs/test/T001_todo_cli/)。每道任务通过 `task.md` 定义 prompt、
-标签与评分标准，通过 `grader.py` 实现自动检查，
-还可包含输入文件、环境准备步骤和参考产出。
+按 [Harbor 任务格式](https://harborframework.com/docs/tasks) 编写任务，
+可参考仓库内的[测试任务](packs/test/T001_todo_cli/)：包含 `instruction.md`、`task.toml`、
+`environment/`、写出 reward 的测试，以及可选的参考解。
 
-将任务目录放在 `packs/<pack>/` 下，并在评估前通过
-`arktor-bench validate <pack>` 校验任务。
+在配置的 `datasets:` 下注册任务目录，评估前通过 `arktor-bench validate <dataset>` 校验。
 
 ### 接入与扩展 Harness
 
-内置 [Harness adapter](arktor_bench/harness/) 支持 Arktor、Codex CLI 与 Claude Code。
+内置 [Harness adapter](arktor_bench/harness/) 支持 Arktor、Codex CLI、Claude Code 与
+mini-swe-agent，各自把会话记录转为统一格式的执行轨迹。
 可扩展 adapter 和[配置](arktor_bench/config.py)接入其他 Harness，
-也可根据实验需要调整任务执行、评分和分析组件。
+也可根据实验需要调整任务执行、诊断和报告组件。
 
 自定义 Arktor SDK 方法也可通过 [SDK adapter](arktor_bench/harness/arktor_sdk.py) 进行评估。
 

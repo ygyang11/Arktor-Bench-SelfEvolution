@@ -221,3 +221,78 @@ def test_report_needs_a_diagnosis_run(monkeypatch: pytest.MonkeyPatch, tmp_path:
     result = runner.invoke(app, ["report", str(tmp_path)])
     assert result.exit_code == 1
     assert "has no diagnosis run; run diagnose first" in result.output
+
+
+def _eval_config(monkeypatch: pytest.MonkeyPatch, smoke: Path, *,
+                 analysis: bool = True) -> list[str]:
+    """A config with the smoke dataset, a runner that records each run instead of running it,
+    and the list it records into."""
+    from arktor_bench.run import runner as run_mod
+    cfg = BenchConfig(datasets={"smoke": {"path": str(smoke)}},
+                      analysis={"model": "judge", "base_url": "https://relay.example.com/v1"}
+                      if analysis else None)
+    steps: list[str] = []
+
+    async def fake_run(*args: Any, **kwargs: Any) -> list[Any]:
+        steps.append("run")
+        return []
+
+    monkeypatch.setattr(cli, "get_config", lambda: cfg)
+    monkeypatch.setattr(run_mod, "run", fake_run)
+    return steps
+
+
+def test_eval_needs_analysis_before_it_runs(smoke: Path, tmp_path: Path,
+                                            monkeypatch: pytest.MonkeyPatch) -> None:
+    steps = _eval_config(monkeypatch, smoke, analysis=False)
+    result = runner.invoke(app, ["eval", "smoke", "oracle", "--out", str(tmp_path / "run")])
+    assert result.exit_code != 0 and steps == []
+    assert "diagnose and report need `analysis`" in result.output
+
+
+def test_eval_stops_after_the_run_when_nothing_fell_short(
+        smoke: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from arktor_bench.diagnose import diagnose as diagnose_mod
+    from arktor_bench.report import report as report_mod
+    steps = _eval_config(monkeypatch, smoke)
+
+    async def nothing(*args: Any, **kwargs: Any) -> Path:
+        raise diagnose_mod.NothingToDiagnose("no task to diagnose: all passed")
+
+    async def no_report(*args: Any, **kwargs: Any) -> list[Path]:
+        steps.append("report")
+        return []
+
+    monkeypatch.setattr(diagnose_mod, "diagnose", nothing)
+    monkeypatch.setattr(report_mod, "report", no_report)
+    result = runner.invoke(app, ["eval", "smoke", "oracle", "--out", str(tmp_path / "run")])
+    assert result.exit_code == 0, result.output
+    assert steps == ["run"]
+    assert "eval: no task to diagnose: all passed; stopping after the run" in result.output
+
+
+def test_eval_runs_diagnose_and_report_in_one_directory(
+        smoke: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from arktor_bench.diagnose import diagnose as diagnose_mod
+    from arktor_bench.report import report as report_mod
+    steps = _eval_config(monkeypatch, smoke)
+    out = tmp_path / "run"
+
+    async def diagnosed(run_dirs: list[Path], **options: Any) -> Path:
+        steps.append(f"diagnose {[d.name for d in run_dirs]}")
+        (out / "diagnosis").mkdir()
+        (out / "diagnosis" / "run.json").write_text(json.dumps(
+            {"dataset": "smoke", "version": None, "tasks": {}, "trials": 1, "harnesses": {}}))
+        return out / "diagnosis"
+
+    async def reported(run_dir: Path, **options: Any) -> list[Path]:
+        steps.append(f"report {run_dir.name}")
+        return []
+
+    monkeypatch.setattr(diagnose_mod, "diagnose", diagnosed)
+    monkeypatch.setattr(report_mod, "report", reported)
+    result = runner.invoke(app, ["eval", "smoke", "oracle", "--trials", "2", "--out", str(out)])
+    assert result.exit_code == 0, result.output
+    assert steps == ["run", "diagnose ['run']", "report run"]
+    assert read_run(out).trials == 2
+    assert f"report: 0 skills -> {out / 'report'}" in result.output

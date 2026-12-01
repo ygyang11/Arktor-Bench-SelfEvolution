@@ -89,18 +89,18 @@ def import_(export: Path, out: Path | None = None) -> None:
     typer.echo(summary(write_scoreboard(dest)))
 
 
-@app.command()
-def diagnose(runs: list[Path], harness: str = "", tasks: str = "",
-             include_passed: bool = False) -> None:
-    """Diagnose tasks of one or more runs into the first run's diagnosis/: by default each task
-    with an execution short of full reward."""
+def _diagnose(runs: list[Path], harnesses: list[str], tasks: list[str],
+              include_passed: bool) -> None:
+    """Diagnose the runs and print the diagnosis run's summary, or exit on an error; when
+    nothing is to be diagnosed, NothingToDiagnose is left to the caller."""
+    from arktor_bench.diagnose.diagnose import NothingToDiagnose
     from arktor_bench.diagnose.diagnose import diagnose as diagnose_runs
     from arktor_bench.records.scoreboard import summary, write_scoreboard
     try:
-        out = asyncio.run(diagnose_runs(
-            runs, harnesses=[h for h in harness.split(",") if h],
-            tasks=[t for t in tasks.split(",") if t], include_passed=include_passed,
-            config=get_config()))
+        out = asyncio.run(diagnose_runs(runs, harnesses=harnesses, tasks=tasks,
+                                        include_passed=include_passed, config=get_config()))
+    except NothingToDiagnose:
+        raise
     except (ValueError, RunAborted) as e:
         typer.echo(f"diagnose: {e}", err=True)
         raise typer.Exit(1) from e
@@ -108,6 +108,20 @@ def diagnose(runs: list[Path], harness: str = "", tasks: str = "",
         typer.echo("diagnose: interrupted; run the same command again to resume", err=True)
         raise typer.Exit(130) from None
     typer.echo(summary(write_scoreboard(out)))
+
+
+@app.command()
+def diagnose(runs: list[Path], harness: str = "", tasks: str = "",
+             include_passed: bool = False) -> None:
+    """Diagnose tasks of one or more runs into the first run's diagnosis/: by default each task
+    with an execution short of full reward."""
+    from arktor_bench.diagnose.diagnose import NothingToDiagnose
+    try:
+        _diagnose(runs, [h for h in harness.split(",") if h], [t for t in tasks.split(",") if t],
+                  include_passed)
+    except NothingToDiagnose as e:
+        typer.echo(f"diagnose: {e}", err=True)
+        raise typer.Exit(1) from e
 
 
 @app.command()
@@ -122,6 +136,22 @@ def report(run: Path) -> None:
         typer.echo(f"report: {e}", err=True)
         raise typer.Exit(1) from e
     typer.echo(f"report: {len(files)} skills -> {run / REPORT}")
+
+
+@app.command("eval")
+def eval_(dataset: str, harness: str, tasks: str = "", sample: int | None = None,
+          trials: int = 3, out: Path | None = None) -> None:
+    """Run, then diagnose the run and report on it, all in one output directory; with no task
+    short of full reward, stop after the run."""
+    from arktor_bench.diagnose.diagnose import NothingToDiagnose
+    get_config().require_analysis()               # before a run that could not be diagnosed
+    run_dir = _run(dataset, harness, tasks, sample, trials, out or _stamp())
+    try:
+        _diagnose([run_dir], [], [], False)
+    except NothingToDiagnose as e:
+        typer.echo(f"eval: {e}; stopping after the run")
+        return
+    report(run_dir)
 
 
 @app.command()

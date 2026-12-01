@@ -7,10 +7,10 @@
   <a href="README_ZH.md"><img src="https://img.shields.io/badge/%F0%9F%93%84_%E4%B8%AD%E6%96%87%E6%96%87%E6%A1%A3-click-lightgrey" alt="中文文档"></a>
 </p>
 
-Arktor-Bench-SelfEvolution is a framework for evaluating and improving **agent
-harnesses**. It separates task scoring from trajectory-based
-diagnosis, providing comparable results and evidence to guide further
-development.
+Arktor-Bench-SelfEvolution is a framework for evaluating and improving **agents**:
+a model run through a harness. It separates task scoring from trajectory-based
+diagnosis, providing comparable results and evidence to guide the next changes to
+both the **harness** and the **model**.
 
 <p align="center"><code>run → diagnose → report</code></p>
 
@@ -18,28 +18,31 @@ development.
 
 ### Evaluation capabilities
 
-- **Outcome-based grading.** Score task deliverables with executable checks
-  and rubric-based LLM judging, using weighted criteria.
+- **Benchmark evaluation.** Run SWE-bench Verified, SWE-bench Pro, Terminal-Bench,
+  and your own tasks, each scored by its own tests, with repeated trials.
 
-- **Trajectory-based diagnosis.** Examine failed criteria and execution traces
-  to distinguish harness shortcomings from model capability limitations.
+- **Trajectory-based diagnosis.** An agent judge examines all executions of a task
+  together, contrasting successes with failures across harnesses, models, and
+  imported training rollouts, and attributes each finding to the harness or the model.
 
-- **Comparative reports.** Compare scores and execution metrics, and aggregate
-  recurring findings into a prioritized backlog for each harness.
+- **Skills for harness and model.** Induce the findings into skills: changes each
+  harness should make, and capabilities the model lacks, ready to become training
+  data requirements.
 
-- **Harness comparisons.** Evaluate Arktor, Codex CLI, Claude Code, and custom
-  Arktor SDK methods on shared task packs, with repeated trials.
+- **Harness comparisons.** Evaluate Arktor, Codex CLI, Claude Code, mini-swe-agent,
+  and custom Arktor SDK methods on the same tasks under the same conditions.
 
 ### Framework design
 
-- **Task packs.** Organize task instructions, evaluation criteria, and supporting
-  resources in a shared format.
+- **Datasets.** Load built-in and your own datasets by name in the Harbor task
+  format, fetched and pinned to a version on first use.
 
-- **Execution backends.** Run in fresh workspaces through Docker or a local
-  Conda environment, with configurable time and concurrency limits.
+- **Execution.** Run each trial in its task's own container, with the harness
+  mounted from a cached toolchain, restricted network access, and time and
+  concurrency limits.
 
-- **Structured evidence.** Record standardized trajectories, criterion scores,
-  produced artifacts, token usage, and execution metrics for further analysis.
+- **Records.** Keep each run's conditions, results, unified trajectories, diffs,
+  and test output, so that runs resume, compare, and feed diagnosis.
 
 ## Getting started
 
@@ -53,10 +56,13 @@ cd Arktor-Bench-SelfEvolution
 python -m pip install -e ".[dev]"
 ```
 
-Validate the bundled task specification locally, without a model API or Docker:
+Datasets on the Harbor hub are fetched through the
+[Harbor CLI](https://github.com/harbor-framework/harbor). Check a dataset's tasks
+locally, without a model API or Docker:
 
 ```bash
-arktor-bench validate test
+uv tool install harbor==0.26.0
+arktor-bench validate tb-2.1
 ```
 
 ### Configuration
@@ -71,15 +77,21 @@ cp arktor-bench.example.yaml ~/.arktor-bench/arktor-bench.yaml
 For project-specific settings, place `arktor-bench.yaml` in the working directory;
 the CLI gives this file priority.
 
-Set `judge` to an OpenAI-compatible endpoint. Diagnosis and reporting reuse it
-unless fields are overridden in `diagnose`:
+Set `analysis` to the model that diagnoses, through Bench's own Arktor, and writes
+reports. Set `run.judge` to an OpenAI-compatible endpoint that supports
+`json_schema` if your tasks' tests use an LLM judge:
 
 ```yaml
-judge:
-  model: "__SET_JUDGE_MODEL__"
+run:
+  judge:
+    model: "__SET_JUDGE_MODEL__"
+    base_url: "__SET_BASE_URL__"
+    api_key: "__SET_API_KEY__"
+analysis:
+  provider: openai        # or anthropic
+  model: "__SET_ANALYSIS_MODEL__"
   base_url: "__SET_BASE_URL__"
   api_key: "__SET_API_KEY__"
-diagnose: {}
 ```
 
 Configure the harnesses you intend to evaluate, including their models and
@@ -88,58 +100,53 @@ authentication, under `harness`. See
 
 ### Execution environment
 
-With Docker running, build the supplied image, which includes the supported
-agent CLIs:
-
-```bash
-docker build -f docker/Dockerfile.base -t arktor-bench:base .
-```
-
-For `backend: local`, create the environment defined in
-[environment.yml](environment.yml) and install the selected harness in it:
-
-```bash
-conda env create -f environment.yml
-```
+With Docker running, each trial runs in its task's container, built or pulled on
+first use. Harness toolchains are downloaded once into `~/.arktor-bench/harnesses/`
+and mounted read-only, so task images stay unchanged. Set `run.remove_images` to
+free disk space during a large run.
 
 ## CLI
 
-From the repository root, run the complete pipeline on the bundled smoke task
-with a configured harness:
+From the repository root, run the complete pipeline on the bundled smoke task,
+registered as `smoke` in the example configuration:
 
 ```bash
-arktor-bench eval test arktor --trials 1
+arktor-bench eval smoke arktor --trials 1
 ```
 
 Use comma-separated names to compare harnesses, such as `arktor,codex,claude_code`.
 
 | Command | Purpose |
 | --- | --- |
-| `validate <pack>` | Validate task specifications and grader declarations. |
-| `run <pack> <harnesses>` | Execute tasks and score their deliverables. |
-| `diagnose <run_dir>` | Analyse failed criteria using execution trajectories. |
-| `report <run_dir>` | Aggregate findings into a backlog for each harness. |
-| `eval <pack> <harnesses>` | Run execution, scoring, diagnosis, and reporting together. |
+| `validate <dataset>` | Check every task; list the unsupported and invalid ones. |
+| `download <dataset>` | Fetch a dataset into the cache ahead of a run. |
+| `run <dataset> <harnesses>` | Execute tasks and score them with their tests. |
+| `import <export>` | Turn rollouts exported from training into a run. |
+| `diagnose <run_dir>...` | Diagnose the tasks that fell short, across one or more runs. |
+| `report <run_dir>` | Induce skills for each harness and the model from the diagnoses. |
+| `eval <dataset> <harnesses>` | Run, diagnose, and report together. |
 
-Run `arktor-bench --help` for CLI usage.
+To check a dataset end to end, run its reference solutions with
+`arktor-bench run <dataset> oracle`. Run `arktor-bench --help` for CLI usage.
 
-## Task packs and extension
+## Datasets and extension
 
-### Define a task pack
+### Use your own tasks
 
-Use the [bundled task](packs/test/T001_todo_cli/) as a starting point. Each task
-has a `task.md` specification containing its prompt, labels, and grading criteria;
-`grader.py` implements any executable checks. Tasks can also provide input files,
-setup steps, and reference artifacts.
+Write tasks in the [Harbor task format](https://harborframework.com/docs/tasks),
+using the [bundled task](packs/test/T001_todo_cli/) as a starting point: an
+`instruction.md`, a `task.toml`, an `environment/`, tests that write the reward,
+and optionally a reference solution.
 
-Place task directories under `packs/<pack>/`, then check them with
-`arktor-bench validate <pack>` before evaluating the pack.
+Register a directory of tasks under `datasets:` in your configuration, then check
+it with `arktor-bench validate <dataset>` before evaluating it.
 
 ### Connect and extend harnesses
 
 Built-in [harness adapters](arktor_bench/harness/) support Arktor, Codex CLI,
-and Claude Code. Extend the adapters and [configuration](arktor_bench/config.py)
-to connect other harnesses, or adapt execution, grading, and analysis to your
+Claude Code, and mini-swe-agent, each turning its own session records into a
+unified trajectory. Extend the adapters and [configuration](arktor_bench/config.py)
+to connect other harnesses, or adapt execution, diagnosis, and reporting to your
 own experiments.
 
 Custom Arktor SDK methods can also be evaluated through the
