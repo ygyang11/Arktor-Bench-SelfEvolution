@@ -1,46 +1,60 @@
 from __future__ import annotations
 
-import time
 from pathlib import Path
 
-from arktor_bench.harness.base import args_str, finish, parse_ndjson
-from arktor_bench.harness.codex import CodexAdapter
-from arktor_bench.models import (
-    Complexity,
-    Domain,
-    Layer,
-    ModelCapability,
-    TaskLabels,
-    TaskSpec,
+import pytest
+from support import agent_context
+
+from arktor_bench.config import HarnessInvocation
+from arktor_bench.harness.base import (
+    AgentCommand,
+    AgentContext,
+    AgentOutput,
+    Harness,
+    expand_home,
+    url_host,
 )
-from arktor_bench.sandbox.backend import ExecuteResult
-from arktor_bench.sandbox.workspace import Workspace
 
 
-def _task() -> TaskSpec:
-    return TaskSpec(
-        id="T", name="t", dir=Path("."),
-        labels=TaskLabels(domain=Domain.SOFTWARE_ENGINEERING, subdomain="cli",
-                          model_capability=[ModelCapability.CODE], harness_focus=[Layer.LOOP],
-                          complexity=Complexity.LINEAR),
-        prompt="p")
+class _Echo(Harness):
+    name = "echo"
+
+    def command(self, ctx: AgentContext) -> AgentCommand:
+        return AgentCommand(["echo"])
+
+    def parse(self, agent_dir: Path) -> AgentOutput:
+        return AgentOutput(trajectory=None)
 
 
-def test_parse_ndjson_skips_blank_and_bad() -> None:
-    text = '{"a": 1}\n\n  \nnot json\n{"b": 2}\n'
-    assert parse_ndjson(text) == [{"a": 1}, {"b": 2}]
+def test_expand_home() -> None:
+    assert expand_home("~/.codex/auth.json", "/home/u") == "/home/u/.codex/auth.json"
+    assert expand_home("~", "/home/u") == "/home/u"
+    assert expand_home("/etc/x", "/home/u") == "/etc/x"
 
 
-def test_args_str_forms() -> None:
-    assert args_str(None) == ""
-    assert args_str("raw") == "raw"
-    assert args_str({"k": "v"}) == '{"k": "v"}'
+@pytest.mark.parametrize(("env_vars", "message"), [
+    ({"KEY": "${ARKTOR_TEST_UNSET}"}, "ARKTOR_TEST_UNSET is not set"),
+    ({"MY KEY": "x"}, "invalid environment variable name"),
+    ({"KEY": "a\nb"}, "KEY has a line break"),
+])
+def test_env_vars_are_checked_when_the_harness_is_created(monkeypatch: pytest.MonkeyPatch,
+                                                          env_vars: dict[str, str],
+                                                          message: str) -> None:
+    monkeypatch.delenv("ARKTOR_TEST_UNSET", raising=False)
+    with pytest.raises(ValueError, match=message):
+        _Echo(HarnessInvocation(env_vars=env_vars))
 
 
-def test_finish_sets_wall_ms_and_cap_on_no_exit(tmp_path: Path) -> None:
-    ws = Workspace(tmp_path, None)  # backend unused by finish / classify_produced
-    res = ExecuteResult(exit_code=None, stdout="", stderr="timeout after 30s")
-    rr = finish(CodexAdapter(), _task(), ws, res, time.monotonic() - 0.01)
-    assert rr.trajectory.cap_hit is True            # None exit -> cap
-    assert rr.trajectory.error == "timeout after 30s"
-    assert rr.trajectory.wall_ms >= 0
+def test_url_host() -> None:
+    assert url_host("https://relay.example.com/v1") == "relay.example.com"
+    assert url_host("http://10.0.0.5:8000") == "10.0.0.5"
+    for value in ("relay.example.com", "/opt/src", "ftp://example.com", "http://", 3, None):
+        assert url_host(value) is None
+
+
+async def test_inference_hosts_are_the_urls_in_env_vars_and_the_allowed_ones() -> None:
+    harness = _Echo(HarnessInvocation(env_vars={"BASE_URL": "https://relay.example.com/v1",
+                                                "SRC": "/opt/src"},
+                                      allowed_hosts=[".internal.example"]))
+    assert await harness.inference_hosts(agent_context()) == {"relay.example.com",
+                                                              ".internal.example"}
