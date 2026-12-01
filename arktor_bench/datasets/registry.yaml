@@ -1,0 +1,14 @@
+# Built-in datasets: name -> source. Hub refs pin an immutable revision; archives pin a sha256.
+# Your own datasets go under `datasets:` in arktor-bench.yaml and cannot reuse these names.
+swe-verified:
+  harbor: swe-bench/swe-bench-verified@2
+swe-pro-v1:
+  harbor: scale-ai/swe-bench-pro@2
+swe-pro-v2:
+  url: https://github.com/scaleapi/SWE-bench_Pro-os/releases/download/v2.0.0/swe-bench-pro-v2.0.0-tasks.zip
+  sha256: 1b4e97502e7c73c6c96d86fd72ae3b67cb081af1796784157fe3097b34406947
+  subdir: swe-bench-pro-v2.0.0/tasks
+tb-2.1:
+  harbor: terminal-bench/terminal-bench-2-1@6
+tb-4:
+  harbor: terminal-bench/terminal-bench@5
