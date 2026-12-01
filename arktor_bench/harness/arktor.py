@@ -55,11 +55,19 @@ def _subagent_name(parent: str, call: ToolCall, spawned: dict[str, int]) -> str 
     return f"{parent}.sub.{agent_type}.{spawned[agent_type]}"
 
 
-def _users(entry: dict[str, Any]) -> list[str]:
-    """The user messages in a call's request."""
+def _messages(entry: dict[str, Any], role: str) -> list[str]:
+    """The messages of a role in a call's request."""
     messages = as_dict(entry.get("request")).get("messages") or []
-    return [m["content"] for m in messages if isinstance(m, dict) and m.get("role") == "user"
+    return [m["content"] for m in messages if isinstance(m, dict) and m.get("role") == role
             and isinstance(m.get("content"), str)]
+
+
+def _tools(entry: dict[str, Any]) -> list[dict[str, Any]] | None:
+    """The tool definitions in a call's request, or None if it offered none."""
+    tools = as_dict(entry.get("request")).get("tools")
+    if not isinstance(tools, list):
+        return None
+    return [tool for tool in tools if isinstance(tool, dict)] or None
 
 
 class _Record:
@@ -79,14 +87,19 @@ class _Record:
             self.entries.setdefault(name, []).append(entry)
 
     def convert(self, name: str, agent: Agent, *, embedded: bool = False) -> Trajectory | None:
-        """One agent as a trajectory, with the agents it started embedded. A user message is
-        new when it first appears in a request; a goal continuation is one. The program's own
-        calls, a compaction or a goal evaluation, become system steps."""
+        """One agent as a trajectory, with the agents it started embedded. The system messages
+        and the tools of its first call are its system prompt and tool definitions. A user
+        message is new when it first appears in a request; a goal continuation is one. The
+        program's own calls, a compaction or a goal evaluation, become system steps."""
         entries = self.entries[name]
         calls = [e for e in entries if e.get("type") == "llm_call"]
         model = next((as_dict(c.get("response")).get("model") for c in calls), None)
-        builder = TrajectoryBuilder(agent.model_copy(update={"model_name": model}),
-                                    trajectory_id=name if embedded else None)
+        first = next((c for c in calls if as_dict(c.get("call")).get("kind") == "agent"), {})
+        builder = TrajectoryBuilder(
+            agent.model_copy(update={"model_name": model, "tool_definitions": _tools(first)}),
+            trajectory_id=name if embedded else None)
+        for content in _messages(first, "system"):
+            builder.system(content, timestamp=first.get("created_at"))
         users: set[str] = set()
         spawned: dict[str, int] = {}
         starts: dict[str, str] = {}             # sub_agent call id -> the agent it started
@@ -117,7 +130,7 @@ class _Record:
                 builder.system(text, timestamp=timestamp, metrics=metrics,
                                extra={str(kind): {"status": status[1]} if status else {}})
             else:
-                for content in _users(entry):
+                for content in _messages(entry, "user"):
                     if content not in users:
                         users.add(content)
                         builder.user(content, timestamp=timestamp)
