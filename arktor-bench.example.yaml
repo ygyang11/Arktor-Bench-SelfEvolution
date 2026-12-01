@@ -70,12 +70,13 @@ run:
     api_key: "__SET_API_KEY__"
 
 # --- Diagnose / Report ---
-# The model Bench's own arktor diagnoses with; omit it if you use neither.
+# The model diagnose runs Bench's own arktor on, and report calls; omit it if you use
+# neither.
 analysis:
   provider: openai      # or anthropic: the API base_url speaks
   model: "__SET_ANALYSIS_MODEL__"
   base_url: "__SET_BASE_URL__"
   api_key: "__SET_API_KEY__"
-  concurrency: 4        # tasks diagnosed at once
+  concurrency: 4        # tasks diagnosed, or report calls made, at once
   # arktor: ~/.arktor/arktor.yaml   # optional: your arktor settings (reasoning,
   #                                 # context, ...)
