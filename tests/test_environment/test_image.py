@@ -76,6 +76,7 @@ async def test_a_build_takes_the_one_architecture_its_bases_come_in(
 
 @pytest.mark.docker
 async def test_remove_image_keeps_what_was_there_before(tmp_path: Path) -> None:
+    await docker("pull", "-q", "python:3.12-slim")     # a base the host already has
     (tmp_path / "Dockerfile").write_text("FROM python:3.12-slim\nLABEL arktor-bench.test=1\n")
     spec = EnvironmentSpec(build_context=tmp_path)
     built = await prepare_image(spec, name="remove-test")
