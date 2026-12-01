@@ -2,17 +2,22 @@ from __future__ import annotations
 
 import re
 from functools import lru_cache
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Literal
 
 import yaml
 from pydantic import BaseModel, Field, field_validator
+
+from arktor_bench.models.dataset import DATASET_NAME, DatasetSource
+from arktor_bench.models.paths import HostPath
 
 BENCH_HOME = Path.home() / ".arktor-bench"
 
 ARKTOR_SDK_FAMILY = "arktor_sdk"
 _ARKTOR_SDK_PREFIX = f"{ARKTOR_SDK_FAMILY}."
 _METHOD_NAME = re.compile(r"^[a-z][a-z0-9_]*$")
+# a host name, or .domain for a domain and its subdomains, or *.domain for its subdomains alone
+_HOST = re.compile(r"(\*\.|\.)?[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*")
 
 
 class ModelEndpoint(BaseModel):
@@ -22,30 +27,42 @@ class ModelEndpoint(BaseModel):
     model_config = {"extra": "forbid"}
 
 
-class EndpointOverride(BaseModel):
-    model: str | None = None
-    base_url: str | None = None
-    api_key: str | None = None
-    model_config = {"extra": "forbid"}
-
-
 class HarnessInvocation(BaseModel):
-    backend: Literal["docker", "local"] = "docker"
     model: str = ""
-    image: str | None = None
-    command: list[str] = Field(default_factory=list)
-    mounts: dict[str, str] = Field(default_factory=dict)   # container_path -> host_path, read-only
-    files: dict[str, str] = Field(default_factory=dict)
-    env: dict[str, str] = Field(default_factory=dict)
+    version: str | None = None                                    # None: the built-in one
+    args: list[str] = Field(default_factory=list)                 # appended to the command
+    env_vars: dict[str, str] = Field(default_factory=dict)        # ${VAR}, ${VAR:-d} from host
+    files: dict[str, HostPath] = Field(default_factory=dict)      # container (~/ = $HOME) <- host
+    mounts: dict[str, HostPath] = Field(default_factory=dict)     # container <- host, read-only
+    command: list[str] = Field(default_factory=list)              # arktor_sdk methods only
+    record_file: str | None = None      # arktor_sdk methods only: ~/ path given RecordingHooks
+    allowed_hosts: list[str] = Field(default_factory=list)   # also reachable in no-network tasks
     model_config = {"extra": "forbid"}
+
+    @field_validator("allowed_hosts")
+    @classmethod
+    def validate_allowed_hosts(cls, hosts: list[str]) -> list[str]:
+        for host in hosts:
+            if _HOST.fullmatch(host) is None:
+                raise ValueError(f"invalid allowed host '{host}'; expected a name, .domain "
+                                 "or *.domain")
+        return hosts
 
 
 class HarnessConfigs(BaseModel):
     arktor: HarnessInvocation | None = None
     codex: HarnessInvocation | None = None
     claude_code: HarnessInvocation | None = None
+    mini_swe_agent: HarnessInvocation | None = None
     arktor_sdk: dict[str, HarnessInvocation] = Field(default_factory=dict)
     model_config = {"extra": "forbid"}
+
+    @field_validator("arktor", "codex", "claude_code", "mini_swe_agent")
+    @classmethod
+    def validate_builtin(cls, inv: HarnessInvocation | None) -> HarnessInvocation | None:
+        if inv is not None and (inv.command or inv.record_file is not None):
+            raise ValueError("`command` and `record_file` are only for arktor_sdk methods")
+        return inv
 
     @field_validator("arktor_sdk")
     @classmethod
@@ -59,6 +76,11 @@ class HarnessConfigs(BaseModel):
             if not inv.command or any(not arg.strip() for arg in inv.command):
                 raise ValueError(
                     f"arktor_sdk method '{method}' requires a non-empty command argv"
+                )
+            record = inv.record_file or ""
+            if not record.startswith("~/") or ".." in PurePosixPath(record).parts:
+                raise ValueError(
+                    f"arktor_sdk method '{method}' requires record_file, a path under ~/"
                 )
         return methods
 
@@ -82,30 +104,50 @@ class HarnessConfigs(BaseModel):
         return inv
 
 
+class RunConfig(BaseModel):
+    """How run executes trials."""
+
+    concurrency: int = Field(default=3, ge=1)     # trials at once
+    retries: int = Field(default=2, ge=0)         # reruns of a trial ended by a RERUN status
+    remove_images: bool = False                   # delete a task's images after its trials
+    judge: ModelEndpoint | None = None            # OpenAI-compatible, for LLM judges in tests
+    model_config = {"extra": "forbid"}
+
+
+class AnalysisConfig(ModelEndpoint):
+    """The model for diagnose and report: Bench's own arktor runs on it."""
+
+    provider: Literal["openai", "anthropic"] = "openai"   # the API base_url speaks
+    arktor: HostPath | None = None                # your arktor.yaml, for arktor's other settings
+    concurrency: int = Field(default=4, ge=1)     # tasks diagnosed at once
+
+
 class BenchConfig(BaseModel):
     harness: HarnessConfigs = Field(default_factory=HarnessConfigs)
-    judge: ModelEndpoint
-    diagnose: EndpointOverride = Field(default_factory=EndpointOverride)
-    docker_image: str = "arktor-bench:base"
-    mem_limit: str | None = "2g"
-    cpus: float = 0.0
-    wall_s: int = 1800
-    docker_concurrency: int = 3
-    local_concurrency: int = 2
-    llm_concurrency: int = 8
+    datasets: dict[str, DatasetSource] = Field(default_factory=dict)
+    run: RunConfig = Field(default_factory=RunConfig)
+    analysis: AnalysisConfig | None = None        # needed by diagnose and report only
     model_config = {"extra": "forbid"}
+
+    @field_validator("datasets")
+    @classmethod
+    def validate_datasets(cls, datasets: dict[str, DatasetSource]) -> dict[str, DatasetSource]:
+        from arktor_bench.datasets.registry import builtin_datasets  # lazy: registry imports config
+        for name in datasets:
+            if DATASET_NAME.fullmatch(name) is None:
+                raise ValueError(f"invalid dataset name '{name}'; expected [a-z0-9][a-z0-9._-]*")
+            if name in builtin_datasets():
+                raise ValueError(f"dataset '{name}' is built in; register yours under another name")
+        return datasets
 
     def harness_invocation(self, name: str) -> HarnessInvocation:
         return self.harness.invocation(name)
 
-    @property
-    def judge_endpoint(self) -> ModelEndpoint:
-        return self.judge
-
-    @property
-    def diagnose_endpoint(self) -> ModelEndpoint:
-        upd = {k: v for k, v in self.diagnose.model_dump().items() if v is not None}
-        return self.judge.model_copy(update=upd)
+    def require_analysis(self) -> AnalysisConfig:
+        """analysis, or an exit saying that diagnose and report need it."""
+        if self.analysis is None:
+            raise SystemExit("diagnose and report need `analysis` in arktor-bench.yaml")
+        return self.analysis
 
     @classmethod
     def load(cls) -> BenchConfig:
@@ -121,7 +163,8 @@ class BenchConfig(BaseModel):
             data = yaml.safe_load(path.read_text()) or {}
         except yaml.YAMLError as e:
             raise ValueError(f"{path}: invalid yaml: {e}") from e
-        return cls(**data)
+        # relative host paths resolve against the config file, wherever it was found
+        return cls.model_validate(data, context={"config_dir": path.resolve().parent})
 
 
 @lru_cache

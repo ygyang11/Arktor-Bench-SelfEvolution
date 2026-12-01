@@ -3,62 +3,79 @@
 # ============================================================
 # Copy this file to `./arktor-bench.yaml` or
 # `~/.arktor-bench/arktor-bench.yaml` and fill in your values.
+# Relative paths resolve against that file's directory.
 # ============================================================
 
-# --- Harnesses (CLIs under test) ---
-# Each harness is configured the way any program is: the files on its disk
-# (`files`: container_path -> host_path) plus its environment (`env`). `mounts`
-# (container_path -> host_path) read-only volume-mounts a local harness checkout
-# into the sandbox; with `env` (e.g. PYTHONPATH) it runs your working-tree harness
-# without rebuilding the image — the iteration loop for harness tuning. `model` is
-# the one swept knob, injected at top precedence over the native config.
-# `backend` chooses isolation: docker (default) or local (run on the host — for 
-# subscription auth living in the host keychain, non-portable into a container).
+# --- Harnesses ---
+# A harness runs inside each task's own container, from a toolchain downloaded
+# once into ~/.arktor-bench/harnesses/ and mounted read-only.
+#   model     the model to run
+#   version   harness version; omit for the built-in one
+#   args      extra harness's command-line arguments
+#   env_vars  environment of the harness process only; ${VAR} reads your shell
+#   files     container path (~/ = the agent's home) <- host file or directory
+#   mounts    container path <- host directory, read-only
+#   allowed_hosts
+#             also reachable in tasks that allow no network, beyond the model
+#             endpoints in its configuration; .domain includes its subdomains
+# An arktor_sdk method is your own agent pipeline on the arktor SDK, run by
+# `command`. It reads the task on stdin and passes RecordingHooks `record_file`.
 harness:
   arktor:
-    model: "gpt-5.5"
+    model: "gpt-6.2-sol"
     files:
-      "/root/.arktor/arktor.yaml": "~/.arktor/arktor.yaml"
-    # run your local harness checkout instead of the image's pinned build (no rebuild):
-    #   mounts: { "/opt/arktor-src": "/abs/path/to/Arktor/src" }
-    #   env:    { PYTHONPATH: "/opt/arktor-src" }
+      "~/.arktor/arktor.yaml": "~/.arktor/arktor.yaml"
   codex:
-    model: "gpt-5.5"
+    model: "gpt-6.2-sol"
     files:
-      "/root/.codex/config.toml": "~/.codex/config.toml"
-      "/root/.codex/auth.json": "~/.codex/auth.json"           # or instead → env: { OPENAI_API_KEY: "..." }
+      "~/.codex/config.toml": "~/.codex/config.toml"
+      "~/.codex/auth.json": "~/.codex/auth.json"   # or env_vars: { CODEX_API_KEY: "${OPENAI_API_KEY}" }
   claude_code:
-    backend: "local"                                           # subscription via host keychain
-    model: "claude-opus-4-8"
-    env:
+    model: "claude-opus-5-5"
+    env_vars:
+      CLAUDE_CODE_OAUTH_TOKEN: "${CLAUDE_CODE_OAUTH_TOKEN}"   # `claude setup-token`; or ANTHROPIC_API_KEY
       CLAUDE_CODE_EFFORT_LEVEL: "xhigh"
-    # docker alternative (portable token / API key):
-    #   backend: "docker"
-    #   files: { "/root/.claude/settings.json": "~/.claude/settings.json" }
-    #   env: { ANTHROPIC_BASE_URL: "...", CLAUDE_CODE_OAUTH_TOKEN: "..." }   # or ANTHROPIC_API_KEY
   arktor_sdk:
-    example:
+    example:                                      # run it as harness `arktor_sdk.example`
       command: ["python", "-m", "your_package.method"]
-      model: "gpt-5.5"
+      record_file: "~/.your_method/record.jsonl"   # the same path given to RecordingHooks
+      model: "gpt-6.2-sol"
       mounts:
         "/opt/sdk-method": "/absolute/path/to/your/project"
-      env:
+      env_vars:
         PYTHONPATH: "/opt/sdk-method"
 
-# --- Judge / Diagnose (bench's own LLM) ---
-# diagnose is a field-level overlay on judge; `{}` (or omitted) = identical.
-judge:
-  model: "__SET_JUDGE_MODEL__"
+# --- Datasets ---
+# Built in: swe-verified, swe-pro-v1, swe-pro-v2, tb-2.1, tb-4.
+# Add your own, each with exactly one source:
+#   path: <dir of Harbor task dirs>
+#   harbor: <org/name@revision>
+#   url: <zip or tar URL> + sha256: <hex> (+ subdir: <task dirs inside>)
+datasets:
+  smoke:
+    path: packs/test
+
+# --- Run ---
+# Time limits come from each task.
+run:
+  concurrency: 3        # trials at once
+  retries: 2            # reruns of a trial ended by a Docker or model-service error
+  # Delete a task's images from disk after its trials (containers always go);
+  # turn it on for a full run of a large dataset.
+  remove_images: false
+  # OpenAI-compatible, for tasks whose tests use an LLM judge; omit if none do.
+  judge:
+    model: "__SET_JUDGE_MODEL__"
+    base_url: "__SET_BASE_URL__"
+    api_key: "__SET_API_KEY__"
+
+# --- Diagnose / Report ---
+# The model Bench's own arktor diagnoses with; omit it if you use neither.
+analysis:
+  provider: openai      # or anthropic: the API base_url speaks
+  model: "__SET_ANALYSIS_MODEL__"
   base_url: "__SET_BASE_URL__"
   api_key: "__SET_API_KEY__"
-diagnose:
-  model: "__SET_DIAGNOSE_MODEL__"
-
-# --- Execution Environment ---
-docker_image: "arktor-bench:base"   # Shared image built from environment.yml
-mem_limit: "2g"                     # Memory limit per container (null = unlimited)
-cpus: 0.0                           # CPU limit (0 = unlimited)
-wall_s: 1800                        # Wall-clock limit per cell in seconds (uniform across harnesses)
-docker_concurrency: 3               # Docker cells at once; bound by Docker-VM RAM / mem_limit
-local_concurrency: 2                # Local (host-subprocess) cells at once
-llm_concurrency: 8                  # Concurrent judge / diagnose / merge LLM calls
+  concurrency: 4        # tasks diagnosed at once
+  # arktor: ~/.arktor/arktor.yaml   # optional: your arktor settings (reasoning,
+  #                                 # context, ...)
