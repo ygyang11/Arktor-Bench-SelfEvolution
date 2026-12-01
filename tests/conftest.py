@@ -10,7 +10,6 @@ import pytest
 from support import FakeLLM
 
 from arktor_bench.environment import image
-from arktor_bench.trajectory.record import StepRecord, TokenUsage, ToolEvent, TrajectoryRecord
 
 # --- external-resource gates: skip a marked test unless its flag is passed ---
 
@@ -75,20 +74,3 @@ def tmp_pack(tmp_path: Path) -> Path:
 def fake_llm() -> Callable[[Sequence[Any]], FakeLLM]:
     return FakeLLM
 
-
-@pytest.fixture
-def sample_trajectory() -> TrajectoryRecord:
-    """A multi-step trajectory exercising clipping, media, dedup, and the run-outcome tail."""
-    repeated = ToolEvent(name="shell", args="ls -la", is_error=False, output="beta " * 9000)
-    return TrajectoryRecord(
-        steps=[
-            StepRecord(index=0, think="alpha " * 6000, response="short reply", tools=[repeated]),
-            StepRecord(index=1, tools=[repeated]),                          # dup -> "(same as step 0)"
-            StepRecord(index=2, tools=[ToolEvent(name="img", args="load",
-                                                 is_error=False, output="\x00\x00\x00media-bytes")]),
-            StepRecord(index=3, tools=[ToolEvent(name="bad", args="x",
-                                                 is_error=True, output="boom error")]),
-        ],
-        tokens=TokenUsage(input=1000, cached_input=200, output=500, reasoning=100),
-        cap_hit=True, error="transport failed 503",
-    )

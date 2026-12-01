@@ -22,6 +22,7 @@ class Agent(BaseModel):
     name: str
     version: str
     model_name: str | None = None
+    tool_definitions: list[dict[str, Any]] | None = None   # the tools offered to the model
     model_config = {"extra": "forbid"}
 
 
