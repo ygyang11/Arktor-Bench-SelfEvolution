@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "arktor-bench"
-version = "0.1.0"
+version = "0.2.0"
 description = "Evaluate an agent harness: run one model through different harnesses, score task completion neutrally, diagnose harness vs. model failures, and self evolve the harness."
 readme = "README.md"
 requires-python = ">=3.11.4"           # tarfile extraction filters
