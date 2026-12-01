@@ -1,0 +1,4 @@
+[[reward]]
+name = "reward"
+aggregation = "weighted-mean"
+weights = { checks = 7.0, quality = 2.0 }   # sums of the criterion weights in each file

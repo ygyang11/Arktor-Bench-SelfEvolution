@@ -4,19 +4,16 @@ from pathlib import Path
 
 import pytest
 
-from arktor_bench.grading.validate import validate_static
+from arktor_bench.datasets.task_dir import is_task_dir, load_task
 
 _PACKS = Path(__file__).resolve().parents[1] / "packs"
 
 
 def _task_dirs() -> list[Path]:
-    # A task dir is one holding a task.md; container dirs (e.g. a pack's `_heldout/` of tasks held
-    # out of the official suite) have none and are skipped, matching how load_pack enumerates a pack.
-    return [d for pack in _PACKS.iterdir() if pack.is_dir()
-            for d in pack.iterdir() if d.is_dir() and (d / "task.md").exists()]
+    return [d for pack in sorted(_PACKS.iterdir()) if pack.is_dir()
+            for d in sorted(pack.iterdir()) if is_task_dir(d)]
 
 
 @pytest.mark.parametrize("task_dir", _task_dirs(), ids=lambda d: d.name)
-def test_every_task_passes_validate_static(task_dir: Path) -> None:
-    r = validate_static(task_dir)
-    assert r.ok, r.issues
+def test_every_shipped_task_loads(task_dir: Path) -> None:
+    load_task(task_dir)                                    # raises on a broken or unsupported task
