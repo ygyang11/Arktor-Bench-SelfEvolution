@@ -1,0 +1,21 @@
+{"timestamp": "2026-01-01T00:00:00.000Z", "type": "session_meta", "payload": {"id": "r1", "cli_version": "0.171.0", "source": "exec"}}
+{"timestamp": "2026-01-01T00:00:00.000Z", "type": "turn_context", "payload": {"model": "gpt-6.2-sol"}}
+{"timestamp": "2026-01-01T00:00:01.000Z", "type": "response_item", "payload": {"type": "message", "role": "developer", "content": [{"type": "input_text", "text": "You may run commands."}]}}
+{"timestamp": "2026-01-01T00:00:02.000Z", "type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Fix the bug in app.py"}]}}
+{"timestamp": "2026-01-01T00:00:02.000Z", "type": "event_msg", "payload": {"type": "token_count", "info": null}}
+{"timestamp": "2026-01-01T00:00:03.000Z", "type": "response_item", "payload": {"type": "reasoning", "summary": [{"type": "summary_text", "text": "Look first."}], "encrypted_content": "x"}}
+{"timestamp": "2026-01-01T00:00:04.000Z", "type": "response_item", "payload": {"type": "function_call", "name": "exec_command", "arguments": "{\"cmd\": \"cat app.py\"}", "call_id": "c1"}}
+{"timestamp": "2026-01-01T00:00:05.000Z", "type": "response_item", "payload": {"type": "function_call_output", "call_id": "c1", "output": "print(1/0)"}}
+{"timestamp": "2026-01-01T00:00:06.000Z", "type": "event_msg", "payload": {"type": "token_count", "info": {"total_token_usage": {"input_tokens": 1000}, "last_token_usage": {"input_tokens": 1000, "cached_input_tokens": 200, "output_tokens": 50, "reasoning_output_tokens": 10, "total_tokens": 1050}}}}
+{"timestamp": "2026-01-01T00:00:07.000Z", "type": "event_msg", "payload": {"type": "token_count", "info": {"total_token_usage": {"input_tokens": 1000}, "last_token_usage": {"input_tokens": 1000, "cached_input_tokens": 200, "output_tokens": 50, "reasoning_output_tokens": 10, "total_tokens": 1050}}}}
+{"timestamp": "2026-01-01T00:00:08.000Z", "type": "response_item", "payload": {"type": "function_call", "namespace": "collaboration", "name": "spawn_agent", "arguments": "{\"message\": \"Find the tests\"}", "call_id": "c2"}}
+{"timestamp": "2026-01-01T00:00:09.000Z", "type": "response_item", "payload": {"type": "function_call_output", "call_id": "c2", "output": "{\"task_name\": \"/root/tester\"}"}}
+{"timestamp": "2026-01-01T00:00:10.000Z", "type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Also keep the style."}]}}
+{"timestamp": "2026-01-01T00:00:11.000Z", "type": "event_msg", "payload": {"type": "token_count", "info": {"total_token_usage": {"input_tokens": 2500}, "last_token_usage": {"input_tokens": 1500, "cached_input_tokens": 1000, "output_tokens": 30, "reasoning_output_tokens": 0, "total_tokens": 1530}}}}
+{"timestamp": "2026-01-01T00:00:12.000Z", "type": "compacted", "payload": {"message": "Summary: app.py divides by zero.", "replacement_history": []}}
+{"timestamp": "2026-01-01T00:00:13.000Z", "type": "response_item", "payload": {"type": "custom_tool_call", "name": "apply_patch", "input": "*** Begin Patch", "call_id": "c3"}}
+{"timestamp": "2026-01-01T00:00:14.000Z", "type": "response_item", "payload": {"type": "custom_tool_call_output", "call_id": "c3", "output": [{"type": "input_text", "text": "Done"}, {"type": "input_image", "image_url": "data:image/png;base64,AA=="}]}}
+{"timestamp": "2026-01-01T00:00:15.000Z", "type": "response_item", "payload": {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "Fixed."}]}}
+{"timestamp": "2026-01-01T00:00:16.000Z", "type": "event_msg", "payload": {"type": "token_count", "info": {"total_token_usage": {"input_tokens": 4500}, "last_token_usage": {"input_tokens": 2000, "cached_input_tokens": 1800, "output_tokens": 40, "reasoning_output_tokens": 5, "total_tokens": 2040}, "last_usage_includes_reasoning": false}}}
+{"timestamp": "2026-01-01T00:00:17.000Z", "type": "event_msg", "payload": {"type": "token_count", "info": {"total_token_usage": {"input_tokens": 6600}, "last_token_usage": {"input_tokens": 2100, "cached_input_tokens": 0, "output_tokens": 0, "reasoning_output_tokens": 0, "total_tokens": 2100}}}}
+{"timestamp": "2026-01-01T00:00:18.000Z", "type": "response_item", "payload": {"type": "mess
