@@ -95,6 +95,7 @@ class _Rollout:
     model: str | None                  # of its first turn
     parent: str | None                 # the thread that spawned it, for a subagent
     agent_path: str | None             # the name it was spawned under
+    tools: list[dict[str, Any]]        # the tool definitions it was given
     records: list[dict[str, Any]]
     children: list[_Rollout] = field(default_factory=list)
 
@@ -109,9 +110,12 @@ def _rollout(path: Path) -> _Rollout | None:
         return None
     model = next((p["model"] for kind, p in payloads
                   if kind == "turn_context" and isinstance(p.get("model"), str)), None)
+    tools = [tool for kind, p in payloads
+             if kind == "response_item" and p.get("type") == "additional_tools"
+             and isinstance(p.get("tools"), list) for tool in p["tools"] if isinstance(tool, dict)]
     spawn = as_dict(as_dict(as_dict(meta.get("source")).get("subagent")).get("thread_spawn"))
     return _Rollout(meta["id"], str(meta.get("cli_version") or "unknown"), model,
-                    spawn.get("parent_thread_id"), spawn.get("agent_path"), records)
+                    spawn.get("parent_thread_id"), spawn.get("agent_path"), tools, records)
 
 
 def _subagent_name(output: str) -> str | None:
@@ -146,7 +150,8 @@ class _Converter:
         self.rollout = rollout
         self.model = rollout.model
         self.builder = TrajectoryBuilder(
-            Agent(name="codex", version=rollout.version, model_name=rollout.model),
+            Agent(name="codex", version=rollout.version, model_name=rollout.model,
+                  tool_definitions=rollout.tools or None),
             session_id=rollout.thread_id, trajectory_id=rollout.thread_id if embedded else None)
         self.response: _Response | None = None
         self.unlinked = {child.agent_path: child for child in rollout.children}
