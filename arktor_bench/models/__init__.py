@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 from arktor_bench.models.dataset import ArchiveSource, DatasetSource, HubSource, LocalSource
-from arktor_bench.models.outcome import (
-    Attribution,
-    CriterionResult,
-    Finding,
-    OutcomeScore,
-    Produced,
+from arktor_bench.models.diagnosis import (
+    CATEGORIES,
+    Diagnosis,
+    Entry,
+    ExecutionNote,
+    Hack,
+    Kind,
+    Side,
+    TaskNote,
 )
 from arktor_bench.models.paths import HostPath
 from arktor_bench.models.task import (
@@ -19,11 +22,9 @@ from arktor_bench.models.task import (
     TaskSpec,
     VerifierSpec,
 )
-from arktor_bench.models.taxonomy import Complexity, Domain, Layer, ModelCapability, ToolLever
 
 __all__ = [
-    "DEFAULT_BUILD_TIMEOUT_SEC", "AgentSpec", "ArchiveSource", "Artifact", "Attribution", "Collect",
-    "Complexity", "CriterionResult", "DatasetSource", "Domain", "EnvironmentSpec", "Finding",
-    "HostPath", "HubSource", "Layer", "LocalSource", "ModelCapability", "Network", "OutcomeScore",
-    "Produced", "TaskSpec", "ToolLever", "VerifierSpec",
+    "CATEGORIES", "DEFAULT_BUILD_TIMEOUT_SEC", "AgentSpec", "ArchiveSource", "Artifact", "Collect",
+    "DatasetSource", "Diagnosis", "EnvironmentSpec", "Entry", "ExecutionNote", "Hack", "HostPath",
+    "HubSource", "Kind", "LocalSource", "Network", "Side", "TaskNote", "TaskSpec", "VerifierSpec",
 ]
