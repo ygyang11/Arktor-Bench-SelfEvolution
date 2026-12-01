@@ -1,1 +1,1 @@
-Read /workspace/index.json and write a summary to /output/diagnosis.json.
+List the executions under /workspace/runs and write a summary to /output/diagnosis.json.

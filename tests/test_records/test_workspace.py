@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import json
 import shutil
+from collections.abc import Collection
 from pathlib import Path
+from typing import Any
 
 import pytest
 from support import agent_context
@@ -10,13 +12,17 @@ from support import agent_context
 import arktor_bench.records.workspace as workspace
 from arktor_bench.config import AnalysisConfig, HarnessInvocation, RunConfig
 from arktor_bench.datasets.task_dir import load_task
-from arktor_bench.environment.docker import DockerError
+from arktor_bench.environment import image
+from arktor_bench.environment.docker import DockerError, docker
+from arktor_bench.environment.image import local_image_ids
 from arktor_bench.harness.oracle import Oracle
-from arktor_bench.models.result import AgentPhase, ErrorInfo, Phase, TrialResult
+from arktor_bench.models.result import AgentPhase, ErrorInfo, Phase, PhaseError, TrialResult
 from arktor_bench.models.task import TaskSpec
 from arktor_bench.records.layout import record_run, trial_dir
 from arktor_bench.records.workspace import analyst, gather, workspace_task
 from arktor_bench.run.runner import run
+from arktor_bench.trajectory.atif import Agent
+from arktor_bench.trajectory.builder import TrajectoryBuilder
 
 FIXTURES = Path(__file__).parents[1] / "fixtures"
 DIAGNOSIS = FIXTURES / "diagnosis"
@@ -73,7 +79,7 @@ def test_a_diagnosis_task_is_made_for_each_task(tmp_path: Path) -> None:
 async def test_gather_takes_the_counted_executions_of_the_same_task(
         monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
         tmp_path: Path) -> None:
-    async def export_repo(task: TaskSpec, dest: Path) -> None:
+    async def export_repo(task: TaskSpec, dest: Path, *, keep: Collection[str]) -> None:
         dest.mkdir()
         (dest / "README").write_text("the repo\n")
 
@@ -94,19 +100,22 @@ async def test_gather_takes_the_counted_executions_of_the_same_task(
     executions = await gather(dest, task, [(tmp_path / "eval", "oracle"),
                                            (tmp_path / "eval", "codex"),
                                            (tmp_path / "rl-step-1", "arktor"),
-                                           (tmp_path / "old", "oracle")])
-    assert sorted(p.name for p in dest.iterdir()) == [
-        "index.json", "repo", "rollout1", "task", "trial1", "trial2"]
-    assert sorted(p.name for p in (dest / "trial1").iterdir()) == [
-        "diff.patch", "result.json", "trajectory.json"]
-    assert (dest / "trial2" / "trajectory.json").read_text() == "agent/trajectory.json of 3\n"
+                                           (tmp_path / "old", "oracle")], keep=set())
+    assert executions == ["runs/eval/oracle/1", "runs/eval/oracle/3", "runs/rl-step-1/arktor/1"]
+    assert sorted(p.name for p in dest.iterdir()) == ["repo", "runs", "task"]
+    assert sorted(p.name for p in (dest / "runs" / "eval").iterdir()) == ["oracle", "run.json"]
+    assert (dest / "runs" / "eval" / "run.json").read_text() == (
+        tmp_path / "eval" / "run.json").read_text()
+    assert sorted(p.name for p in (dest / "runs" / "eval" / "oracle" / "1").iterdir()) == [
+        "diff.patch", "outline.md", "result.json", "trajectory.json"]
+    assert (dest / "runs" / "eval" / "oracle" / "3" / "trajectory.json").read_text() == (
+        "agent/trajectory.json of 3\n")
+    assert [(dest / path / "outline.md").read_text().splitlines()[0] for path in executions] == [
+        "runs/eval/oracle/1: oracle, model -, trial, completed, reward 1",
+        "runs/eval/oracle/3: oracle, model -, trial, agent_timeout, no reward",
+        "runs/rl-step-1/arktor/1: arktor, model ckpt-1, rollout, completed, reward 0"]
     assert sorted(p.name for p in (dest / "task").iterdir()) == [
         "instruction.md", "solution", "tests"]
-    assert json.loads((dest / "index.json").read_text()) == [e.model_dump() for e in executions]
-    assert [(e.dir, e.run, e.harness, e.model, e.status, e.reward) for e in executions] == [
-        ("trial1", "eval", "oracle", "", "completed", 1.0),
-        ("trial2", "eval", "oracle", "", "agent_timeout", None),
-        ("rollout1", "rl-step-1", "arktor", "ckpt-1", "completed", 0.0)]
     out = capsys.readouterr().out
     assert "eval has no codex trials of it" in out
     assert "left out old, which ran another version of it" in out
@@ -115,17 +124,60 @@ async def test_gather_takes_the_counted_executions_of_the_same_task(
 async def test_gather_goes_on_without_a_repo(monkeypatch: pytest.MonkeyPatch,
                                              capsys: pytest.CaptureFixture[str],
                                              tmp_path: Path) -> None:
-    async def no_docker(task: TaskSpec, dest: Path) -> None:
+    async def no_docker(task: TaskSpec, dest: Path, *, keep: Collection[str]) -> None:
         dest.mkdir()                                   # left half done
         raise DockerError("cannot run docker: not found")
 
     monkeypatch.setattr(workspace, "_export_repo", no_docker)
     task = _task(tmp_path)
     _run(tmp_path / "eval", task, "oracle", [TrialResult(agent=_AGENT, reward=1.0)])
-    await gather(tmp_path / "materials", task, [(tmp_path / "eval", "oracle")])
+    await gather(tmp_path / "materials", task, [(tmp_path / "eval", "oracle")], keep=set())
     assert not (tmp_path / "materials" / "repo").exists()
     assert "workspace T001_min: no repo: cannot run docker: not found" in capsys.readouterr().out
 
+
+
+async def test_an_execution_s_outline_lists_its_steps(monkeypatch: pytest.MonkeyPatch,
+                                                      tmp_path: Path) -> None:
+    async def export_repo(task: TaskSpec, dest: Path, *, keep: Collection[str]) -> None:
+        dest.mkdir()
+
+    monkeypatch.setattr(workspace, "_export_repo", export_repo)
+    task = _task(tmp_path)
+    _run(tmp_path / "eval", task, "oracle", [TrialResult(agent=_AGENT, reward=1.0)])
+    builder = TrajectoryBuilder(Agent(name="oracle", version="1"))
+    builder.user("Fix it.")
+    builder.agent(message="Fixed.")
+    trajectory = builder.build()
+    assert trajectory is not None
+    (trial_dir(tmp_path / "eval", "oracle", task.id, 1) / "agent" / "trajectory.json").write_text(
+        trajectory.model_dump_json(indent=2, exclude_none=True))
+    [path] = await gather(tmp_path / "materials", task, [(tmp_path / "eval", "oracle")],
+                          keep=set())
+    lines = (tmp_path / "materials" / path / "outline.md").read_text().splitlines()
+    assert lines[1].startswith('1 user: "Fix it." (7 chars) [lines ')
+    assert lines[2].startswith('2 agent: "Fixed." (6 chars) [lines ')
+
+
+async def test_the_image_goes_even_if_its_container_never_starts(
+        monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    removed: list[Collection[str]] = []
+
+    async def prepare(spec: Any, *, name: str) -> object:
+        return object()
+
+    async def start(*args: Any, **kwargs: Any) -> None:
+        raise PhaseError("container_start_failed", "no room")
+
+    async def remove(spec: Any, *, name: str, keep: Collection[str]) -> None:
+        removed.append(keep)
+
+    monkeypatch.setattr(workspace, "prepare_image", prepare)
+    monkeypatch.setattr(workspace.Container, "start", start)
+    monkeypatch.setattr(workspace, "remove_image", remove)
+    with pytest.raises(PhaseError):
+        await workspace._export_repo(_task(tmp_path), tmp_path / "repo", keep={"id1"})
+    assert removed == [{"id1"}]
 
 @pytest.mark.docker
 async def test_the_repo_holds_what_git_tracks_or_does_not_ignore(tmp_path: Path) -> None:
@@ -139,10 +191,13 @@ async def test_the_repo_holds_what_git_tracks_or_does_not_ignore(tmp_path: Path)
         "-c user.email=t@t -c user.name=t commit -qm init\n"
         "RUN printf 'n\\n' > n.txt && printf 'ignored\\n' > x && mkdir src "
         "&& printf 'b\\n' > src/b.txt\nWORKDIR /app/src\n")
-    repo = tmp_path / "repo"
-    await workspace._export_repo(load_task(task_dir), repo)
+    repo, task = tmp_path / "repo", load_task(task_dir)
+    await workspace._export_repo(task, repo, keep=await local_image_ids())
     assert sorted(str(p.relative_to(repo)) for p in repo.rglob("*") if p.is_file()) == [
         ".gitignore", "a.txt", "n.txt", "src/b.txt"]
+    built = await image._built_ref(task_dir / "environment", task.id)
+    with pytest.raises(DockerError):                       # it was not there before
+        await docker("image", "inspect", built)
 
 
 @pytest.mark.docker
@@ -152,11 +207,11 @@ async def test_a_diagnosis_task_runs_like_any_task(tmp_path: Path) -> None:
                trials=1, judge=None)
     await run([task], oracle, trials=1, out=tmp_path / "eval", config=RunConfig())
     materials = tmp_path / "materials"
-    await gather(materials, task, [(tmp_path / "eval", "oracle")])
+    await gather(materials, task, [(tmp_path / "eval", "oracle")], keep=await local_image_ids())
     diagnosis = workspace_task(load_task(DIAGNOSIS), task, materials)
     [(_, result)] = await run([diagnosis], oracle, trials=1, out=tmp_path / "diagnose",
                               config=RunConfig())
     assert (result.status, result.reward) == ("completed", 1.0)
     written = trial_dir(tmp_path / "diagnose", "oracle", task.id, 1) / "artifacts" / "output"
     assert json.loads((written / "diagnosis.json").read_text()) == {
-        "executions": ["trial1"], "writable": False, "task": True}
+        "executions": ["runs/eval/oracle/1"], "outlines": True, "writable": False, "task": True}
