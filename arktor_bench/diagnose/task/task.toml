@@ -1,0 +1,16 @@
+# Diagnoses one task: the analyst reads the task's materials, mounted read-only at /workspace,
+# and works in /output, writing diagnosis.json; the tests pass it when check.py finds no problem
+# with it.
+schema_version = "1.4"
+artifacts = ["/output"]
+
+[agent]
+timeout_sec = 3600.0
+
+[verifier]
+timeout_sec = 120.0
+
+[environment]
+docker_image = "python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7"
+workdir = "/output"
+network_mode = "no-network"
