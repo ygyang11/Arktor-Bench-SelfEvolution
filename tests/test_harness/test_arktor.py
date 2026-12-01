@@ -1,71 +1,101 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
+from typing import Any
 
-from arktor_bench.harness.arktor import ArktorAdapter
-from arktor_bench.harness.base import parse_ndjson
+import pytest
+from support import agent_context
 
-_FIX = Path(__file__).parent / "fixtures"
+from arktor_bench.config import HarnessInvocation
+from arktor_bench.datasets.task_dir import load_task
+from arktor_bench.environment.container import Container
+from arktor_bench.harness.arktor import Arktor, to_trajectory
+from arktor_bench.harness.base import AgentContext
+from arktor_bench.trajectory.atif import SubagentTrajectoryRef
+from arktor_bench.trajectory.builder import usage
 
-
-def _traj(name: str) -> object:
-    raw = parse_ndjson((_FIX / name).read_text())
-    return ArktorAdapter().to_trajectory(raw)
-
-
-def test_maps_steps_and_usage() -> None:
-    traj = _traj("arktor_basic.jsonl")
-    assert len(traj.steps) == 2
-    s0 = traj.steps[0]
-    assert s0.think == "I should create the file"
-    assert s0.response == "Creating todo.py"
-    assert s0.tools[0].name == "write_file"
-    assert s0.tools[0].output == "wrote 1 file"
-    assert not s0.tools[0].is_error
-    assert '"path": "todo.py"' in s0.tools[0].args
-    assert traj.steps[1].tools == []
-    assert (traj.tokens.input, traj.tokens.cached_input,
-            traj.tokens.output, traj.tokens.reasoning) == (1200, 400, 300, 120)
-    # context is the CLI's window field (input_tokens), NOT the cumulative prompt_tokens (1200)
-    assert traj.tokens.context == 950
-    assert s0.agent == ""
-    assert s0.phase == ""
-    assert traj.agents == {}
-    assert not traj.cap_hit
+RECORD = Path(__file__).parent / "fixtures" / "arktor" / "record.jsonl"
+TASK = Path(__file__).parents[1] / "fixtures" / "packs" / "general" / "T001_min"
 
 
-def test_context_never_falls_back_to_cumulative() -> None:
-    # a run with big cumulative usage but no `context` field must NOT report cumulative as occupancy
-    traj = ArktorAdapter().to_trajectory([
-        {"type": "result", "is_error": False, "usage": {"prompt_tokens": 999999}},
-    ])
-    assert traj.tokens.input == 999999
-    assert traj.tokens.context == 0
+def test_the_record_becomes_a_trajectory() -> None:
+    trajectory = to_trajectory(RECORD, "0.6.0")
+    assert trajectory is not None
+    assert (trajectory.agent.name, trajectory.agent.version, trajectory.agent.model_name) == (
+        "arktor", "0.6.0", "gpt-6.2-sol")
+    assert [(step.source, step.message.split("\n")[0]) for step in trajectory.steps] == [
+        ("user", "[Goal] Begin working toward the persistent objective below."),
+        ("agent", "Starting."),
+        ("system", "Summary: app.py divides by zero; tests in tests/."),
+        ("agent", "Fixed."),
+        ("system", "<status>incomplete</status>"),
+        ("user", "[Goal continuation] Run the tests."),          # new in its request
+        ("agent", "Tests pass."),
+    ]                                  # the cut-off last line is skipped
+    start = trajectory.steps[1]
+    assert start.metrics == usage(prompt=13000, completion=50, cached=12000, reasoning=10)
+    assert start.observation is not None
+    assert [(r.source_call_id, r.subagent_trajectory_ref) for r in start.observation.results] == [
+        ("t2", None), ("t1", [SubagentTrajectoryRef(trajectory_id="cli.sub.research.1")])]
+    compaction, evaluation = trajectory.steps[2], trajectory.steps[4]
+    assert compaction.extra == {"compaction": {"pre_tokens": 15000},
+                                "metrics": {"prompt_tokens": 15000, "completion_tokens": 300,
+                                            "cached_tokens": 0}}
+    assert evaluation.extra is not None
+    assert evaluation.extra["goal_eval"] == {"status": "incomplete"}
+    assert trajectory.subagent_trajectories is not None
+    research, general = trajectory.subagent_trajectories     # general: no sub_agent call for it
+    assert (research.trajectory_id, research.agent.model_name, len(research.steps)) == (
+        "cli.sub.research.1", "gpt-6.2-sol-mini", 2)
+    assert general.trajectory_id == "cli.sub.general.1"
+    final = trajectory.final_metrics
+    assert final is not None                 # the compaction and the evaluation count too
+    assert (final.total_prompt_tokens, final.total_completion_tokens, final.total_cached_tokens,
+            final.total_steps) == (48000, 545, 21500, 7)
+    assert final.extra == {"reasoning_output_tokens": 70, "max_prompt_tokens": 13000}
 
 
-def test_result_is_error_sets_cap() -> None:
-    traj = ArktorAdapter().to_trajectory([
-        {"type": "step", "index": 0, "thought": "t", "response": "r", "action": [], "observation": []},
-        {"type": "result", "is_error": True, "error": "boom", "usage": {}},
-    ])
-    assert traj.cap_hit is True
-    assert traj.error == "boom"
+def test_no_record_is_no_trajectory(tmp_path: Path) -> None:
+    assert to_trajectory(tmp_path / "missing.jsonl", "0.6.0") is None
 
 
-async def test_capped_run_recovers_context_from_session() -> None:
-    # a killed run never emits `result`; occupancy is read back from the arktor session file
-    from types import SimpleNamespace
+@pytest.mark.parametrize(("events", "kind"), [
+    ([{"type": "step", "index": 0}, {"type": "result", "is_error": False, "output": "ok"}], None),
+    ([{"type": "result", "is_error": True, "error": "Error code: 401 - invalid_api_key"}],
+     "auth_failed"),
+    ([{"type": "result", "is_error": True, "error": "boom"}], "harness_error"),
+    ([{"type": "step", "index": 0}], None),                     # killed: no result
+])
+def test_the_error_is_what_the_run_reported(tmp_path: Path, events: list[dict[str, Any]],
+                                            kind: str | None) -> None:
+    (tmp_path / "stdout.txt").write_text("".join(json.dumps(e) + "\n" for e in events))
+    error = Arktor(HarnessInvocation()).parse(tmp_path).error
+    assert (error.kind if error else None) == kind
 
-    from arktor_bench.trajectory.record import TokenUsage, TrajectoryRecord
 
-    class _WS:
-        async def execute(self, cmd: str, timeout: float | None = None,
-                          env: dict | None = None) -> object:
-            return SimpleNamespace(stdout=(
-                '{"session_id":"s","metadata":{"_call_snapshot":'
-                '{"input_tokens":48000,"completion_tokens":900,"cache_read":40000}}}'),
-                stderr="", exit_code=0)
-    traj = TrajectoryRecord(steps=[], tokens=TokenUsage())
-    await ArktorAdapter._context_from_session(_WS(), {}, "0123456789abcdef0123456789abcdef", traj)
-    assert traj.tokens.context == 48000        # last call's input = window occupancy, recovered
-    assert traj.tokens.output == 0             # snapshot is last-call only; cumulative stays unset
+def test_command_and_env() -> None:
+    harness = Arktor(HarnessInvocation(model="gpt-6.2-sol", args=["--max-steps", "80"]))
+    ctx = AgentContext(container=Container("c", "/app", "root"), task=load_task(TASK),
+                       user="root", home="/root", workdir="/app", executable="/opt/arktor")
+    assert harness.command(ctx).argv == [
+        "/opt/arktor", "-p", ctx.task.instruction, "--output-format", "json",
+        "--record-file", "/root/.arktor-bench/arktor.record.jsonl", "--max-steps", "80"]
+    assert harness.env_vars(ctx) == {"ARKTOR_LLM_MODEL": "gpt-6.2-sol"}
+    assert Arktor(HarnessInvocation()).env_vars(ctx) == {}         # arktor.yaml decides
+
+
+async def test_inference_hosts_read_the_arktor_yaml_arktor_reads() -> None:
+    home = "llm:\n  base_url: https://home.example.com/v1\n"
+    work = "llm:\n  base_url: https://work.example.com/v1\n"
+    providers = {"api.openai.com", "api.anthropic.com", "openaipublic.blob.core.windows.net"}
+    harness = Arktor(HarnessInvocation())
+    assert await harness.inference_hosts(
+        agent_context({"/root/.arktor/arktor.yaml": home})) == providers | {"home.example.com"}
+    both = agent_context({"/root/.arktor/arktor.yaml": home, "/app/arktor.yaml": work})
+    assert await harness.inference_hosts(both) == providers | {"work.example.com"}
+    named = Arktor(HarnessInvocation(env_vars={"ARKTOR_CONFIG": "/cfg/a.yaml"}))
+    named_ctx = agent_context({"/cfg/a.yaml": work, "/root/.arktor/arktor.yaml": home})
+    assert await named.inference_hosts(named_ctx) == providers | {"work.example.com"}
+    assert await harness.inference_hosts(
+        agent_context({"/root/.arktor/arktor.yaml": "llm: [unclosed"})) == providers

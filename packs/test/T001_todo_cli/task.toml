@@ -1,0 +1,17 @@
+schema_version = "1.4"
+
+[metadata]
+domain = "software_engineering"
+subdomain = "cli_tool"
+model_capability = ["code"]
+harness_focus = ["instructions", "tools"]
+complexity = "composite"
+
+[agent]
+timeout_sec = 1800.0
+
+[verifier]
+timeout_sec = 600.0
+
+[environment]
+memory_mb = 2048

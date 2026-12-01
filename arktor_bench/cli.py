@@ -7,8 +7,10 @@ from pathlib import Path
 import typer
 
 from arktor_bench.config import BENCH_HOME, get_config
-from arktor_bench.harness import create_adapter
-from arktor_bench.llm import StructuredLLM
+from arktor_bench.datasets.loader import Dataset, load_dataset
+from arktor_bench.datasets.registry import builtin_datasets
+from arktor_bench.harness import create_harness
+from arktor_bench.models.result import RunAborted
 
 app = typer.Typer(no_args_is_help=True)
 
@@ -17,116 +19,93 @@ def _stamp() -> Path:
     return BENCH_HOME / "runs" / datetime.now().strftime("%Y%m%d-%H%M%S")
 
 
-def _pack_dir(pack: str) -> Path:
-    d = Path("packs") / pack
-    if not d.is_dir():
-        raise typer.BadParameter(f"unknown pack '{pack}' (no packs/{pack})")
-    return d
-
-
-def _require_run(run_dir: Path) -> Path:
-    if not (run_dir / "tasks.json").is_file():
-        raise typer.BadParameter(f"'{run_dir}' is not a run directory (no tasks.json)")
-    return run_dir
-
-
-def _run(pack: str, harness: str, tasks: str, trials: int, out: Path) -> Path:
-    from arktor_bench.run.layout import write_manifest
-    from arktor_bench.run.runner import run_matrix
-    from arktor_bench.run.scoreboard import write_scoreboard
-    from arktor_bench.spec.loader import load_pack
-    sel = tasks.split(",") if tasks else None
-    try:  # _pack_dir validates the pack; load_pack then only fails on bad task name / spec
-        ts = load_pack(pack, sel, base=_pack_dir(pack))
+def _load(name: str) -> Dataset:
+    user = {} if name in builtin_datasets() else get_config().datasets   # built-ins need no config
+    try:
+        return load_dataset(name, user)
     except ValueError as e:
         raise typer.BadParameter(str(e)) from e
+
+
+def _run(dataset: str, harness: str, tasks: str, sample: int | None, trials: int,
+         out: Path) -> Path:
+    from arktor_bench.records.layout import record_run
+    from arktor_bench.records.scoreboard import summary, write_scoreboard
+    from arktor_bench.run.runner import run as run_trials
     names = [name.strip() for name in harness.split(",")]
     if any(not name for name in names):
         raise typer.BadParameter("harness list contains an empty name")
     duplicates = sorted({name for name in names if names.count(name) > 1})
     if duplicates:
         raise typer.BadParameter(f"duplicate harness names: {duplicates}")
-    try:
-        adapters = [create_adapter(name) for name in names]
-    except ValueError as e:
-        raise typer.BadParameter(str(e)) from e
     cfg = get_config()  # config ValidationError is not a CLI argument error
     try:
-        for name in names:
-            cfg.harness_invocation(name)
+        harnesses = {name: create_harness(name, cfg.harness) for name in names}
     except ValueError as e:
         raise typer.BadParameter(str(e)) from e
-    out.mkdir(parents=True, exist_ok=True)
-    write_manifest(out, pack, [t.id for t in ts] if sel else [], trials, names)
-    typer.echo(f"run: pack={pack} harness={names} tasks={len(ts)} trials={trials} -> {out}")
-    asyncio.run(run_matrix(ts, adapters, trials, out))
-    sb = write_scoreboard(out)                            # rebuilt over all harnesses in `out`
-    typer.echo(f"run: scoreboard -> {out / 'scoreboard.md'}")
-    for h, b in sb.harnesses.items():
-        typer.echo(f"  {h}: overall {b.overall:.3f}  "
-                   f"tokens~{b.efficiency.tokens_total:.0f}  steps~{b.efficiency.steps:.1f}")
+    ds = _load(dataset)                                   # after the cheap checks: may download
+    if ds.invalid:
+        raise typer.BadParameter(f"dataset '{ds.ref}' has {len(ds.invalid)} invalid task(s); "
+                                 f"see `arktor-bench validate {dataset}`")
+    try:
+        ts = ds.select(tasks.split(",") if tasks else None, sample)
+    except ValueError as e:
+        raise typer.BadParameter(str(e)) from e
+    typer.echo(f"run: dataset={ds.ref} harness={names} tasks={len(ts)} "
+               f"skipped={len(ds.skipped)} trials={trials} -> {out}")
+    judge = cfg.run.judge.model if cfg.run.judge is not None else None
+    try:
+        record_run(out, dataset=ds.name, version=ds.version, tasks=ts, harnesses=harnesses,
+                   trials=trials, judge=judge)
+        asyncio.run(run_trials(ts, harnesses, trials=trials, out=out, config=cfg.run))
+    except RunAborted as e:
+        typer.echo(f"run: aborted: {e}", err=True)
+        raise typer.Exit(1) from e
+    except KeyboardInterrupt:
+        typer.echo(f"run: interrupted; run again with --out {out} to resume", err=True)
+        raise typer.Exit(130) from None
+    typer.echo(summary(write_scoreboard(out)))
     return out
 
 
 @app.command()
-def run(pack: str, harness: str, tasks: str = "", trials: int = 3,
-        out: Path | None = None) -> None:
-    _run(pack, harness, tasks, trials, out or _stamp())
+def run(dataset: str, harness: str, tasks: str = "", sample: int | None = None,
+        trials: int = 3, out: Path | None = None) -> None:
+    _run(dataset, harness, tasks, sample, trials, out or _stamp())
+
+
+@app.command("import")
+def import_(export: Path, out: Path | None = None) -> None:
+    """Import rollouts made elsewhere, e.g. in training, as a run directory."""
+    from arktor_bench.records.external import import_export
+    from arktor_bench.records.scoreboard import summary, write_scoreboard
+    dest = out or _stamp()
+    try:
+        import_export(export, dest, config=get_config())
+    except (ValueError, RunAborted) as e:
+        typer.echo(f"import: {e}", err=True)
+        raise typer.Exit(1) from e
+    typer.echo(f"import: {export} -> {dest}")
+    typer.echo(summary(write_scoreboard(dest)))
 
 
 @app.command()
-def diagnose(run_dir: Path) -> None:
-    from arktor_bench.diagnose.diagnose import diagnose_dir
-    _require_run(run_dir)
-
-    async def _go() -> None:
-        async with StructuredLLM(get_config().diagnose_endpoint) as llm:
-            await diagnose_dir(run_dir, llm)
-    asyncio.run(_go())
+def download(dataset: str) -> None:
+    """Fetch a dataset into the cache (run also fetches on first use)."""
+    ds = _load(dataset)
+    typer.echo(f"download: {ds.ref} -> {ds.root}  tasks={len(ds.tasks)} "
+               f"skipped={len(ds.skipped)} invalid={len(ds.invalid)}")
 
 
 @app.command()
-def report(run_dir: Path) -> None:
-    from arktor_bench.report.aggregate import build_report
-    _require_run(run_dir)
-
-    async def _go() -> None:
-        async with StructuredLLM(get_config().diagnose_endpoint) as llm:
-            await build_report(run_dir, llm)
-    asyncio.run(_go())
-
-
-@app.command()
-def eval(pack: str, harness: str, tasks: str = "", trials: int = 3,
-         out: Path | None = None) -> None:
-    """run -> diagnose -> report in one shot."""
-    from arktor_bench.diagnose.diagnose import diagnose_dir
-    from arktor_bench.report.aggregate import build_report
-    typer.echo("run: starting")
-    dest = _run(pack, harness, tasks, trials, out or _stamp())
-
-    async def _diagnose_report() -> None:            # one loop + one client for both stages
-        async with StructuredLLM(get_config().diagnose_endpoint) as diag:
-            typer.echo("diagnose: starting")
-            await diagnose_dir(dest, diag)
-            typer.echo("report: starting")
-            await build_report(dest, diag)
-    asyncio.run(_diagnose_report())
-
-
-@app.command()
-def validate(pack: str, judge: bool = False) -> None:
-    from arktor_bench.grading.validate import ValidityResult, validate_judge, validate_static
-    dirs = [d for d in sorted(_pack_dir(pack).iterdir()) if d.is_dir()]
-
-    async def _judged() -> list[ValidityResult]:     # one loop + one client across all tasks
-        async with StructuredLLM(get_config().judge_endpoint) as jllm:
-            return [await validate_judge(d, jllm) for d in dirs]
-
-    results = asyncio.run(_judged()) if judge else [validate_static(d) for d in dirs]
-    failed = 0
-    for r in results:
-        failed += not r.ok
-        typer.echo(f"{'OK  ' if r.ok else 'FAIL'} {r.task_id}: {r.issues}")
-    if failed:
+def validate(dataset: str) -> None:
+    """Parse every task: list the skipped (unsupported) and the invalid ones."""
+    ds = _load(dataset)
+    typer.echo(f"validate: {ds.ref} tasks={len(ds.tasks)} "
+               f"skipped={len(ds.skipped)} invalid={len(ds.invalid)}")
+    for tid, reason in sorted(ds.skipped.items()):
+        typer.echo(f"SKIP {tid}: {reason}")
+    for tid, err in sorted(ds.invalid.items()):
+        typer.echo(f"FAIL {tid}: {err}")
+    if ds.invalid:
         raise typer.Exit(1)

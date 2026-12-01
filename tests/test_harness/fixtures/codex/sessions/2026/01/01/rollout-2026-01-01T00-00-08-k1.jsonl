@@ -1,0 +1,5 @@
+{"timestamp": "2026-01-01T00:00:00.000Z", "type": "session_meta", "payload": {"id": "k1", "cli_version": "0.171.0", "source": {"subagent": {"thread_spawn": {"parent_thread_id": "r1", "agent_path": "/root/tester", "agent_nickname": "tester", "depth": 1}}}}}
+{"timestamp": "2026-01-01T00:00:00.000Z", "type": "turn_context", "payload": {"model": "gpt-6.2-sol-mini"}}
+{"timestamp": "2026-01-01T00:00:08.000Z", "type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Find the tests"}]}}
+{"timestamp": "2026-01-01T00:00:09.000Z", "type": "response_item", "payload": {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "tests/test_app.py"}]}}
+{"timestamp": "2026-01-01T00:00:09.000Z", "type": "event_msg", "payload": {"type": "token_count", "info": {"total_token_usage": {"input_tokens": 800}, "last_token_usage": {"input_tokens": 800, "cached_input_tokens": 0, "output_tokens": 20, "reasoning_output_tokens": 0, "total_tokens": 820}}}}
