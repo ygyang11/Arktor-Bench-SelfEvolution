@@ -115,7 +115,8 @@ arktor-bench eval smoke arktor --trials 1
 | `report <run_dir>` | 从诊断归纳出各 Harness 和模型的 Skill。 |
 | `eval <dataset> <harnesses>` | 连续执行运行、诊断与报告。 |
 
-如需端到端检查数据集，可用 `arktor-bench run <dataset> oracle` 运行参考解。
+如需端到端检查数据集，可用 `arktor-bench run <dataset> oracle` 运行参考解，再用什么都不做的
+`arktor-bench run <dataset> nop` 确认没有参考解时测试不通过。
 使用 `arktor-bench --help` 查看 CLI 用法。
 
 ## 数据集与扩展
