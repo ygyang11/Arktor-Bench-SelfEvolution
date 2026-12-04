@@ -127,7 +127,8 @@ Use comma-separated names to compare harnesses, such as `arktor,codex,claude_cod
 | `eval <dataset> <harnesses>` | Run, diagnose, and report together. |
 
 To check a dataset end to end, run its reference solutions with
-`arktor-bench run <dataset> oracle`. Run `arktor-bench --help` for CLI usage.
+`arktor-bench run <dataset> oracle`, and `arktor-bench run <dataset> nop`, which does
+nothing, to see its tests fail without them. Run `arktor-bench --help` for CLI usage.
 
 ## Datasets and extension
 

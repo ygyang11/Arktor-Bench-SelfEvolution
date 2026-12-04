@@ -13,6 +13,7 @@ from arktor_bench.datasets.task_dir import load_task
 from arktor_bench.environment.container import Container
 from arktor_bench.environment.docker import DockerError, docker
 from arktor_bench.harness.base import AgentCommand, AgentContext, AgentOutput, Harness
+from arktor_bench.harness.nop import Nop
 from arktor_bench.harness.oracle import Oracle
 from arktor_bench.trajectory.atif import Agent, Trajectory
 from arktor_bench.trajectory.builder import TrajectoryBuilder, usage
@@ -67,6 +68,12 @@ async def test_oracle_trial(tmp_path: Path) -> None:
         assert line in log
     assert re.search(r"sh -c <\d+-line text> sh /app", log)    # the snapshot script
     assert "__arktor_bench_pgid__" not in log
+
+
+async def test_nop_trial(tmp_path: Path) -> None:
+    result = await run_trial(load_task(FIXTURE), Nop(HarnessInvocation()), tmp_path / "t",
+                             agent_timeout_sec=60, verifier_env={})
+    assert (result.status, result.reward) == ("completed", 0.0)
 
 
 async def test_diff_and_agent_planted_reward(tmp_path: Path) -> None:
