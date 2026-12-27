@@ -17,6 +17,12 @@ def _shown(progress: Progress) -> list[str]:
     return [line.strip() for line in console.file.getvalue().splitlines()]
 
 
+@pytest.fixture(autouse=True)
+def _clear_terminal_overrides(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("FORCE_COLOR", raising=False)
+    monkeypatch.delenv("TTY_COMPATIBLE", raising=False)
+
+
 def test_duration() -> None:
     assert [duration(s) for s in (0, 41.9, 521, 3720)] == ["0s", "41s", "8m41s", "1h02m"]
 
