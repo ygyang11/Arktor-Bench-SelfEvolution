@@ -23,8 +23,14 @@ def _clear_terminal_overrides(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("TTY_COMPATIBLE", raising=False)
 
 
-def test_duration() -> None:
-    assert [duration(s) for s in (0, 41.9, 521, 3720)] == ["0s", "41s", "8m41s", "1h02m"]
+@pytest.mark.parametrize(("seconds", "expected"), [
+    (0, "0s"),
+    (41.9, "41s"),
+    (521, "8m41s"),
+    (3720, "1h02m"),
+])
+def test_duration(seconds: float, expected: str) -> None:
+    assert duration(seconds) == expected
 
 
 def test_reports_outside_a_run_do_nothing(capsys: pytest.CaptureFixture[str]) -> None:
